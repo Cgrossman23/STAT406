@@ -1,0 +1,108 @@
+---
+title: "406Proj"
+format: html
+editor: visual
+---
+
+Definition of Posteriors
+
+```{r}
+library(ggplot2)
+library(coda)
+library(gridExtra)
+library(tictoc)
+set.seed(0404)
+#Beta-binomial conjugate posterior
+tries <- 100
+sucesses <- 47
+a<- 2
+b <- 2
+alpha_post <- a+sucesses
+beta_post <- b+tries - sucesses
+#Bivariate Normal posterior
+n<- 100
+mu<- c(0,2)
+s1 <- 2
+s2<- 3
+tau<- 5
+Y <- cbind(rnorm(n,mu,s1),rnorm(n,mu,s2))
+sigma_2<- c(1/(n/s1^2+1/tau),1/(n/s1^2+1/tau))
+mu_full <- c(sigma_2[1]*sum(Y[,1])/s1^2,sigma_2[2]*sum(Y[,2])/s2^2)
+
+```
+
+Metropolis-Hastings Beta
+
+```{r}
+mh_beta <- function(iter=1000000, initial_values=.2, drift = 0.4) {
+  samples <- numeric(iter)
+  accepts <- 0
+  theta   <- initial_values
+ 
+  log_post <- function(th) {
+    if (th <= 0 || th >= 1) return(-Inf)
+    dbeta(theta, a, b, log = TRUE) +
+      dbinom(sucesses, tries, theta, log = TRUE)
+  }
+ 
+  for (i in seq_len(iter)) {
+    logit_curr <- log(theta / (1 - theta))
+    logit_prop <- logit_curr + rnorm(1, 0, drift)
+    theta_prop <- 1 / (1 + exp(-logit_prop))
+    log_alpha <- log_post(theta_prop) - log_post(theta) +
+                 log(theta_prop * (1 - theta_prop)) -
+                 log(theta  * (1 - theta))
+ 
+    if (log(runif(1)) < log_alpha) {
+      theta   <- theta_prop
+      accepts <- accepts + 1
+    }
+    samples[i] <- theta
+  }
+  list(samples = samples, accept_rate = accepts / iter)
+}
+
+```
+
+Gibbs Beta
+
+```{r}
+gibbs_beta <- function(iter,initial_values){
+  samples <- c(iter)
+  for (i in seq_len(iter))
+    samples[i] <- rbeta(1,shape1 = alpha_post,shape2 = beta_post)
+  list(samples=samples, acceptance_rate =1)
+}
+```
+
+Simulations and Analysis
+
+```{r}
+iter <- 1000000
+initial_values <- .2
+drift <- 1
+tic()
+MH_out <- mh_beta()
+toc()
+MH_out
+tic()
+Gibbs_out <- gibbs_beta(iter=iter,initial_values=.2)
+toc()
+
+samples <- data.frame(Gibbs_out, MH_out) |>
+  rename(Gibbs = samples, MH = samples.1) |>
+  pivot_longer(cols = c(Gibbs, MH),
+               names_to = "sampler",
+               values_to = "points") |>
+  group_by(sampler) |>
+  mutate(iter = row_number()) |>
+  ungroup()
+head(samples,5)
+ggplot(samples, aes(x = iter, y = points)) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(se = FALSE) +
+  facet_grid(rows = vars(sampler))
+post_mean <- alpha_post/(alpha_post+beta_post)
+post_mean
+samples |> group_by(sampler) |> summarise(post_mean = mean(points))
+```
